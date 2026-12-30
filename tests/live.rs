@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 fn run(name: &str, sec: u64, options: &[&str], jobs: &[(&str, &str)]) -> Vec<usize> {
     let ci = Command::new("ps").args(["-Ao", "comm="]).output().unwrap().stdout;
     assert!(
-        !String::from_utf8_lossy(&ci).lines().any(|l| l.ends_with("/bin/Runner.Worker")),
+        std::env::var_os("LIVE_ON_CI").is_some() // a throwaway Mac that runs nothing else
+            || !String::from_utf8_lossy(&ci).lines().any(|l| l.ends_with("/bin/Runner.Worker")),
         "real CI is running, not started"
     );
     let s = Sandbox::new(name);

@@ -13,8 +13,8 @@ concurrency:
 permissions:
   contents: read
 
-# One job on purpose: macOS minutes are counted tenfold and rounded up per job in private repositories.
-# The live memory tests are not run here, the hosted Macs are too small for their 20 GB of load.
+# One job per push on purpose: in a private repository a macOS minute costs ten times a Linux minute, and every job is
+# rounded up to a whole minute. The live memory tests take longer, so they only run when started by hand.
 jobs:
   test:
     name: Biçim, testler ve kurulum
@@ -32,9 +32,22 @@ jobs:
           pid() { sudo launchctl print system/local.launchd-oomd | awk '/^\tpid =/ {print $3}'; }
           sudo ./install.sh --omit '/Runner\.(Listener|Worker)$'
           grep 'mode=log-only .*root=true' /var/log/launchd-oomd.log
-          sleep 11                      # launchd delays the restart of a service that ran for less than 10 s
-          before=$(pid); sudo kill -SEGV "$before"; sleep 5; after=$(pid)
-          echo "pid $before -> $after"; test -n "$after" && test "$before" != "$after"
+          before=$(pid); after=$before; sudo kill -SEGV "$before"
+          for i in {1..45}; do          # the crash report and launchd's restart delay (10 s) take a while
+            sleep 1; after=$(pid); [[ -n $after && $after != "$before" ]] && break
+          done
+          echo "pid $before -> $after after ${i}s"; sudo cat /var/log/launchd-oomd.log
+          test -n "$after" && test "$before" != "$after"
           sudo ./install.sh remove
           if sudo launchctl print system/local.launchd-oomd >/dev/null 2>&1; then echo 'still loaded'; exit 1; fi
           test ! -e /usr/local/libexec/launchd-oomd
+
+  live:
+    name: Canlı bellek testleri
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: sysctl hw.memsize hw.ncpu vm.swapusage kern.memorystatus_level; df -h /
+      - run: LIVE_ON_CI=1 cargo test --release --locked --test live -- --ignored --test-threads=1 --nocapture
