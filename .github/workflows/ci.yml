@@ -32,7 +32,7 @@ jobs:
           pid() { sudo launchctl print system/local.launchd-oomd | awk '/^\tpid =/ {print $3}'; }
           sudo ./install.sh --omit '/Runner\.(Listener|Worker)$'
           grep 'mode=log-only .*root=true' /var/log/launchd-oomd.log
-          before=$(pid); after=$before; sudo kill -SEGV "$before"
+          before=$(pid); after=$before; sudo kill -ABRT "$before"   # Rust ignores a first SEGV sent from outside
           for i in {1..45}; do          # the crash report and launchd's restart delay (10 s) take a while
             sleep 1; after=$(pid); [[ -n $after && $after != "$before" ]] && break
           done
@@ -50,4 +50,5 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: sysctl hw.memsize hw.ncpu vm.swapusage kern.memorystatus_level; df -h /
+      - run: cargo build --release --locked --examples
       - run: LIVE_ON_CI=1 cargo test --release --locked --test live -- --ignored --test-threads=1 --nocapture

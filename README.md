@@ -27,6 +27,7 @@ An omitted process also protects what it started: omit a CI runner and only its 
 ## Tests
 
     cargo test                                                            # rules, recordings, real processes
+    cargo build --release --examples                                      # the load program for the next line
     cargo test --release --test live -- --ignored --test-threads=1        # ~20 GB of real memory pressure, 4 minutes
 
 ## Known limits
