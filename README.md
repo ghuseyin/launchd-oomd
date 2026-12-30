@@ -39,4 +39,6 @@ An omitted process also protects what it started: omit a CI runner and only its 
   Apple's Virtualization framework can still exhaust memory.
 - A process that has left the group *and* lost its parent is a job of its own.
 - Slowdown from compression alone is ignored on purpose.
-- Tested on one machine only: macOS 27.3.1, 16 GB.
+- **The 80 MB/s limit fits a fast internal SSD.** On GitHub's hosted Mac (virtual, slow disk) jobs stood still while only
+  0-80 MB/s was read back, so 3 of the 6 live tests fail there: the stall is missed. The limit should depend on the disk.
+- Tuned on one machine only: macOS 27.3.1, 16 GB.
