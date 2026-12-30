@@ -1,18 +1,18 @@
-soguk-bellek none
-uyanan-surec none
-dosya-okuma none
-uyanan-surec none
-dosya-takilma stall 15
-yalniz-sikistirma none
-sinirda stall 14
-tasma-sirali stall 16
-tasma-rastgele stall 16
-uyanan-surec none
-tasma-yazma stall 16
-sizinti none
-yalniz-sikistirma none
-sik-gercekci-is none
-sik-orta-veri none
-sik-arka-plan none
-sizinti stall 22
-hizli-sizinti stall 22
+cold-memory none
+waking-process none
+file-read none
+waking-process none
+file-stall stall 15
+compression-only none
+borderline stall 14
+overflow-sequential stall 16
+overflow-random stall 16
+waking-process none
+overflow-write stall 16
+leak none
+compression-only none
+compress-realistic-job none
+compress-medium-data none
+compress-background none
+leak stall 22
+fast-leak stall 22
