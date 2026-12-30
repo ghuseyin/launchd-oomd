@@ -1,0 +1,18 @@
+[package]
+name = "launchd-oomd"
+version = "0.1.0"
+edition = "2021"
+description = "A small userspace OOM killer for macOS that behaves like systemd-oomd"
+publish = false
+
+[dependencies]
+libc = "0.2"
+regex-lite = "0.1"
+
+[profile.release]
+panic = "abort"   # a bug must end the process, so that launchd sees a crash and restarts it
+lto = true
+overflow-checks = true
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
