@@ -2,6 +2,7 @@
 name = "launchd-oomd"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 description = "A small userspace OOM killer for macOS that behaves like systemd-oomd"
 publish = false
 

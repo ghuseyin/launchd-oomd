@@ -2,7 +2,7 @@
 
 A small userspace OOM killer for macOS that behaves like systemd-oomd: it acts when the machine *stalls*, not when memory merely looks full.
 The name follows systemd-oomd: launchd is what systemd is on Linux, and it runs this service. Not part of macOS or launchd,
-and not affiliated with Apple or systemd.
+and not affiliated with Apple or systemd. MIT licensed, see [LICENSE](LICENSE).
 
 - **When:** for 10 of the last 15 seconds, at least 80 MB/s is read back from swap while at least 80 MB/s is still written to it (stall);
   or swap reaches 85 % of RAM while memory is low and swap is still being written (ceiling).
