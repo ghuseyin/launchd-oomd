@@ -17,7 +17,7 @@ permissions:
 # rounded up to a whole minute. The live memory tests take longer, so they only run when started by hand.
 jobs:
   test:
-    name: Biçim, testler ve kurulum
+    name: Lint, tests and install
     runs-on: macos-latest
     timeout-minutes: 10
     steps:
@@ -27,7 +27,7 @@ jobs:
       - run: cargo clippy --release --locked --all-targets -- -D warnings
       - run: cargo test --release --locked
       - run: cargo build --release --locked
-      - name: Root olarak kurulum, çökünce geri gelme, kaldırma
+      - name: Install as root, restart after a crash, remove
         run: |
           pid() { sudo launchctl print system/local.launchd-oomd | awk '/^\tpid =/ {print $3}'; }
           sudo ./install.sh --omit '/Runner\.(Listener|Worker)$'
@@ -43,7 +43,7 @@ jobs:
           test ! -e /usr/local/libexec/launchd-oomd
 
   live:
-    name: Canlı bellek testleri
+    name: Live memory tests
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 15
