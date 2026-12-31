@@ -26,7 +26,7 @@ impl Options {
             status: false,
             log: None,
             delay_sec: 15.0,
-            limits: Limits { stall_mb: 80.0, stall_sec: 10.0, ceiling_gb: ram_gb * 0.85 },
+            limits: Limits { stall_mb: 80.0, stall_sec: 10.0, ceiling_gb: ram_gb * 0.85, room_gb: 1.0 },
             rules: Rules { min_gb: ram_gb * 0.10, ..Default::default() },
         };
         while let Some(arg) = args.next() {

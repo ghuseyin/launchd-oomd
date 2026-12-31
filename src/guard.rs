@@ -9,7 +9,7 @@ use launchd_oomd::GB;
 use std::thread::sleep;
 use std::time::Duration;
 
-/// The ceiling is checked this often: a fast leak fills 2 GB per second.
+/// The ceiling and the room are checked this often: a fast leak fills 2 GB per second.
 const TICK: Duration = Duration::from_millis(250);
 /// Swap rates and job sizes need no more than this; an idle machine is scanned even less.
 const SAMPLE_SEC: f64 = 1.0;
@@ -70,7 +70,7 @@ impl Guard {
         if now.t < self.quiet_until {
             return;
         }
-        if let Some(reason) = self.trigger.check(&self.options.limits, now.swap_gb, now.level) {
+        if let Some(reason) = self.trigger.check(&self.options.limits, now.swap_gb, now.room_gb, now.level) {
             self.act(reason, &now);
         }
     }
@@ -130,14 +130,15 @@ impl Guard {
         let kept = table.largest_kept().map_or("-".into(), |p| format!("{} {:.1}GB", p.path, p.footprint as f64 / GB));
         say(format!("  largest jobs: {} | largest never killed: {kept}", largest.join(", ")));
         match victim {
-            Some(job) if reason == Reason::Ceiling && killed > 0 => self.wait_for_memory(now.swap_gb, job.gb()),
+            Some(job) if reason != Reason::Stall && killed > 0 => self.wait_for_memory(now.swap_gb, job.gb()),
             _ => self.quiet_until = sys::now() + self.options.delay_sec,
         }
         self.trigger.restart();
         self.sampled = None;
     }
 
-    /// After a ceiling kill the usual delay could be too long to look away: only wait until the memory is back.
+    /// After a kill for the ceiling or the room the usual delay could be too long to look away: only wait until the memory
+    /// is back.
     fn wait_for_memory(&self, swap_gb: f64, killed_gb: f64) {
         sleep(Duration::from_secs(1));
         let is_back = |c: Counters| c.level >= 50 || swap_gb - c.swap_gb > killed_gb * 0.3;
