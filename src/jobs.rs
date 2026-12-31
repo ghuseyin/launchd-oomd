@@ -68,6 +68,8 @@ pub struct Table {
     pub procs: Vec<Proc>,
     /// Never touched: system, other than `only`, omitted, ourselves.
     kept: Vec<bool>,
+    /// Started by an omitted process in its own group: not part of the job above that process.
+    apart: Vec<bool>,
     pub jobs: Vec<Job>,
 }
 
@@ -75,9 +77,10 @@ impl Table {
     pub fn new(mut procs: Vec<Proc>, rules: &Rules) -> Table {
         procs.sort_by_key(|p| (p.start, p.pid));
         let by_pid = procs.iter().enumerate().map(|(i, p)| (p.pid, i)).collect();
-        let kept = kept(&procs, &by_pid, rules);
-        let jobs = group(&procs, &by_pid, &kept);
-        Table { procs, kept, jobs }
+        let (kept, omitted) = kept(&procs, &by_pid, rules);
+        let apart = apart(&procs, &by_pid, &omitted);
+        let jobs = group(&procs, &by_pid, &kept, &apart);
+        Table { procs, kept, apart, jobs }
     }
 
     pub fn victim(&self, rules: &Rules, score: fn(&Job) -> f64) -> Option<&Job> {
@@ -97,7 +100,8 @@ impl Table {
         }
         let mut todo: Vec<usize> =
             self.jobs.iter().filter(|j| j.key == key).flat_map(|j| j.members.iter().copied()).collect();
-        todo.extend((0..self.procs.len()).filter(|&i| !self.kept[i] && escaped.contains(&self.procs[i].pgid)));
+        let is_free = |i: usize| !self.kept[i] && !self.apart[i];
+        todo.extend((0..self.procs.len()).filter(|&i| is_free(i) && escaped.contains(&self.procs[i].pgid)));
         let mut seen = HashSet::new();
         while let Some(i) = todo.pop() {
             let p = &self.procs[i];
@@ -140,37 +144,52 @@ impl Table {
 
 type Index = HashMap<i32, usize>;
 
-fn kept(procs: &[Proc], by_pid: &Index, rules: &Rules) -> Vec<bool> {
+/// Everything that is never touched, and the part of it that `--omit` is the reason for.
+fn kept(procs: &[Proc], by_pid: &Index, rules: &Rules) -> (Vec<bool>, Vec<bool>) {
     let me = std::process::id() as i32;
     let foreign = |p: &Proc| rules.only.as_ref().is_some_and(|only| !only.is_match(&p.path));
-    let mut kept: Vec<bool> = procs.iter().map(|p| p.pid == me || is_system(p) || foreign(p)).collect();
+    let mut omitted = vec![false; procs.len()];
     for (i, p) in procs.iter().enumerate().filter(|(_, p)| rules.omit.iter().any(|omit| omit.is_match(&p.path))) {
         // Keep its ancestors in the group too: a CI runner must survive together with what restarts it.
         let parent = |i: &usize| by_pid.get(&procs[*i].ppid).copied().filter(|&up| procs[up].pgid == p.pgid);
-        std::iter::successors(Some(i), parent).take(procs.len()).for_each(|i| kept[i] = true);
+        std::iter::successors(Some(i), parent).take(procs.len()).for_each(|i| omitted[i] = true);
     }
-    kept
+    let kept = procs.iter().zip(&omitted).map(|(p, &o)| o || p.pid == me || is_system(p) || foreign(p)).collect();
+    (kept, omitted)
+}
+
+/// What an omitted process started in its own group. The ancestors of an omitted process in the group are omitted too,
+/// so the outermost ancestor tells. If the parent is gone, the leader of the group is the best guess.
+fn apart(procs: &[Proc], by_pid: &Index, omitted: &[bool]) -> Vec<bool> {
+    let parent = |i: &usize| by_pid.get(&procs[*i].ppid).copied();
+    let in_group = |i: &usize| parent(i).filter(|&up| procs[up].pgid == procs[*i].pgid);
+    let is_apart = |i: usize| {
+        let outermost = std::iter::successors(Some(i), in_group).take(procs.len()).last().unwrap_or(i);
+        let leader_is_omitted = || by_pid.get(&procs[i].pgid).is_some_and(|&leader| omitted[leader]);
+        omitted[outermost] || (parent(&outermost).is_none() && leader_is_omitted())
+    };
+    (0..procs.len()).map(is_apart).collect()
 }
 
 /// An app is what shares the bundle of its coalition's leader. Everything else is a job by process group, together
 /// with the groups it detached: those without a terminal. Groups with one were opened by a shell, one per command.
-fn group(procs: &[Proc], by_pid: &Index, kept: &[bool]) -> Vec<Job> {
+/// What an omitted process started stays apart from the job above: neither dies for the memory of the other.
+fn group(procs: &[Proc], by_pid: &Index, kept: &[bool], apart: &[bool]) -> Vec<Job> {
     let leaders: HashSet<(u64, &str)> = procs
         .iter()
         .filter(|p| p.ppid == 1 && p.coalition != 0)
         .filter_map(|p| Some((p.coalition, bundle(&p.path)?)))
         .collect();
     let is_app = |p: &Proc| bundle(&p.path).is_some_and(|b| leaders.contains(&(p.coalition, b)));
-    let detached_from = |pgid: &i32| {
-        let leader = by_pid.get(pgid).map(|&i| &procs[i]).filter(|p| !p.tty)?;
-        let parent = by_pid.get(&leader.ppid).copied().filter(|&i| !kept[i] && !is_app(&procs[i]))?;
-        Some(procs[parent].pgid)
+    let detached_from = |i: &usize| {
+        let leader = by_pid.get(&procs[*i].pgid).map(|&i| &procs[i]).filter(|p| !p.tty && !apart[*i])?;
+        by_pid.get(&leader.ppid).copied().filter(|&i| !kept[i] && !is_app(&procs[i]))
     };
-    let origin = |pgid: i32| std::iter::successors(Some(pgid), detached_from).take(32).last().unwrap_or(pgid);
+    let origin = |i| procs[std::iter::successors(Some(i), detached_from).take(32).last().unwrap_or(i)].pgid;
 
     let (mut jobs, mut index) = (Vec::<Job>::new(), HashMap::new());
     for (i, p) in procs.iter().enumerate().filter(|(i, _)| !kept[*i]) {
-        let key = if is_app(p) { Key::App(p.coalition) } else { Key::Group(origin(p.pgid)) };
+        let key = if is_app(p) { Key::App(p.coalition) } else { Key::Group(origin(i)) };
         let job = *index.entry(key).or_insert_with(|| {
             jobs.push(Job { key, footprint: 0, growth_gb: 0.0, members: vec![] });
             jobs.len() - 1
@@ -331,6 +350,58 @@ mod tests {
         assert_eq!(doomed(&Table::new(runner.to_vec(), &omit("/Runner")), 10), [12]);
         let shell = [p(20, 1, 20, "/bin/zsh"), p(21, 20, 21, "/x/claude"), p(22, 21, 22, "/x/cargo")];
         assert_eq!(doomed(&Table::new(shell.to_vec(), &omit("/claude$")), 20), [20]);
+    }
+
+    /// 20 detached the group 21, in which something is omitted. Which jobs are there, and what dies with them?
+    #[test]
+    fn what_an_omitted_process_started_is_apart_from_the_job_above_it() {
+        type Case = (&'static str, Vec<Proc>, Vec<(i32, Vec<i32>)>);
+        let cases: [Case; 5] = [
+            (
+                "a child of the omitted leader",
+                vec![p(21, 20, 21, "/x/omitted"), p(22, 21, 21, "/x/build")],
+                vec![(20, vec![20]), (21, vec![22])],
+            ),
+            (
+                "its parent is gone",
+                vec![p(21, 20, 21, "/x/omitted"), p(23, 22, 21, "/x/build")],
+                vec![(20, vec![20]), (21, vec![23])],
+            ),
+            (
+                "started by 20, next to the omitted leader",
+                vec![p(21, 20, 21, "/x/omitted"), p(22, 20, 21, "/x/hog")],
+                vec![(20, vec![20, 22])],
+            ),
+            (
+                "the omitted process does not lead the group",
+                vec![p(21, 20, 21, "/x/hog"), p(22, 20, 21, "/x/omitted"), p(23, 22, 21, "/x/build")],
+                vec![(20, vec![20, 21]), (21, vec![23])],
+            ),
+            (
+                "a leader of the system is not an omitted one",
+                vec![p(21, 20, 21, "/usr/sbin/x"), p(22, 21, 21, "/x/worker")],
+                vec![(20, vec![20, 22])],
+            ),
+        ];
+        for (what, mut procs, expected) in cases {
+            procs.push(p(20, 1, 20, "/x/daemon"));
+            let all = Table::new(procs.clone(), &omit("/omitted$"));
+            let dies = |key: Key| {
+                let left = std::cell::RefCell::new(procs.clone());
+                let scan = || Table::new(left.borrow().clone(), &omit("/omitted$"));
+                kill_job(key, &all, scan, |dead| {
+                    left.borrow_mut().retain(|p| p.pid != dead.pid);
+                    true
+                });
+                let left = pids(left.borrow().iter());
+                pids(&procs).into_iter().filter(|pid| !left.contains(pid)).collect::<Vec<_>>()
+            };
+            let got: Vec<_> = expected.iter().map(|&(group, _)| (group, dies(Key::Group(group)))).collect();
+            assert_eq!(got, expected, "{what}");
+            let weighed: Vec<_> = all.jobs.iter().map(|j| (j.key, j.members.len())).collect();
+            let expected: Vec<_> = expected.iter().map(|(group, dead)| (Key::Group(*group), dead.len())).collect();
+            assert_eq!(weighed, expected, "{what}: a job weighs what will be killed");
+        }
     }
 
     #[test]
