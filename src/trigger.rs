@@ -83,7 +83,8 @@ mod tests {
     use super::*;
     const L: Limits = Limits { stall_mb: 80.0, stall_sec: 10.0, ceiling_gb: 14.6 };
 
-    /// Real memory pressure recorded on a 16 GB Mac; columns: run, t, dt, pages in/s, pages out/s, level, swap GB.
+    /// Real memory pressure recorded on a 16 GB Mac, `slow-disk-*` on a virtual one with 7 GB; `missed`: a stall we do not
+    /// see. Columns: run, t, dt, pages in/s, pages out/s, level, swap GB.
     #[test]
     fn recorded_pressure_gives_the_same_decisions() {
         let (mut got, mut run, mut last_t) = (Vec::<(String, String)>::new(), String::new(), 0.0);

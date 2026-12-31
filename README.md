@@ -29,7 +29,9 @@ An omitted process also protects what it started: omit a CI runner and only its 
 
     cargo test                                                            # rules, recordings, real processes
     cargo build --release --examples                                      # the load program for the next line
-    cargo test --release --test live -- --ignored --test-threads=1        # ~20 GB of real memory pressure, 4 minutes
+    cargo test --release --test live -- --ignored --test-threads=1        # real memory pressure (~20 GB on a 16 GB Mac), 4 minutes
+
+An installed launchd-oomd with `--kill` sees the last line as a stall and can kill it: stop it first.
 
 ## Known limits
 
@@ -40,6 +42,7 @@ An omitted process also protects what it started: omit a CI runner and only its 
   Apple's Virtualization framework can still exhaust memory.
 - A process that has left the group *and* lost its parent is a job of its own.
 - Slowdown from compression alone is ignored on purpose.
-- **The 80 MB/s limit fits a fast internal SSD.** On GitHub's hosted Mac (virtual, slow disk) jobs stood still while only
-  0-80 MB/s was read back, so 3 of the 6 live tests fail there: the stall is missed. The limit should depend on the disk.
-- Tuned on one machine only: macOS 27.3.1, 16 GB.
+- **Stalls are missed on slow virtual Macs.** On GitHub's hosted Macs (7 GB) jobs nearly stood still while the system wrote to
+  swap for 10 seconds and more and read back only a few MB/s. The live tests that expect a kill can fail there.
+  Counting the writes as well found most of these stalls, but then a healthy job could be killed instead of the leak.
+- Tuned on one machine only: macOS 27.3.1, 16 GB, fast internal SSD.
