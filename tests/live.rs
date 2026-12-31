@@ -200,9 +200,9 @@ fn healthy_load_is_left_alone() {
 #[test]
 #[ignore = "real memory pressure, fills the disk"]
 fn full_disk_scattered_leak_dies() {
-    let Some(_disk) = FullDisk::with_room(3.0) else { return };
+    let Some(_disk) = FullDisk::with_room(2.0) else { return };
     let jobs = [("healthy", "2.3 1.5 0 hot END 2"), ("leak", "1.6 .12 3 idle END 10 scatter")];
-    let (left, log) = run_logged("full-disk-leak", 32, &[], &jobs);
+    let (left, log) = run_logged("full-disk-leak", 44, &[], &jobs);
     println!("{log}");
     assert_eq!(left, [2, 0]);
     assert!(log.contains(", Room: "), "killed for another reason");

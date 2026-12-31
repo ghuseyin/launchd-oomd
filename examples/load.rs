@@ -2,6 +2,7 @@
 //! hot = keep reading everything, idle = fill once.
 //! `escape`: the last process detaches into a session of its own; `scatter`: all but the first do.
 //! It ends by itself after END_S and deliberately outlives its parent, so that only a kill can explain its absence.
+use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -48,7 +49,11 @@ fn main() {
             std::thread::sleep(Duration::from_millis(20));
         }
         if hot && tick.elapsed().as_secs() >= 1 {
-            println!("{:.0} {:.2}", t0.elapsed().as_secs_f64(), read as f64 / 1e9 / tick.elapsed().as_secs_f64());
+            let speed = read as f64 / 1e9 / tick.elapsed().as_secs_f64();
+            // Not println: a full disk must not end the load.
+            if let Err(e) = writeln!(std::io::stdout(), "{:.0} {speed:.2}", t0.elapsed().as_secs_f64()) {
+                eprintln!("load: {e}");
+            }
             (tick, read) = (Instant::now(), 0);
         }
     }
