@@ -9,7 +9,7 @@ use std::sync::{Mutex, OnceLock};
 /// About a month of regular lines. One older file is kept, with the extension `old`.
 const MAX_BYTES: u64 = 5_000_000;
 static FILE: OnceLock<PathBuf> = OnceLock::new();
-/// Far more than a decision needs; with a log that stays closed the rest is dropped.
+/// Far more than a decision needs; with a log that stays closed older lines are dropped.
 const MAX_WAITING: usize = 100_000;
 static WAITING: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
@@ -23,10 +23,16 @@ pub fn say(text: String) {
     let clean: String = text.chars().map(|c| if c.is_control() { '?' } else { c }).collect();
     let line = format!("{} {clean}\n", sys::local_time());
     let Ok(mut waiting) = WAITING.lock() else { return };
-    if waiting.len() + line.len() <= MAX_WAITING {
-        waiting.extend(line.as_bytes());
-    }
+    waiting.extend(line.as_bytes());
     let _ = open().and_then(|mut log| write_waiting(&mut waiting, &mut log));
+    drop_oldest(&mut waiting);
+}
+
+/// Whole lines: the newest may be the decision.
+fn drop_oldest(waiting: &mut Vec<u8>) {
+    let Some(too_much) = waiting.len().checked_sub(MAX_WAITING).filter(|&n| n > 0) else { return };
+    let end = waiting[too_much - 1..].iter().position(|&b| b == b'\n').map_or(waiting.len(), |i| too_much + i);
+    waiting.drain(..end);
 }
 
 fn open() -> io::Result<File> {
@@ -83,5 +89,17 @@ mod tests {
         write_waiting(&mut waiting, &mut disk).unwrap();
         assert_eq!(disk.1, b"KILLED leak\nok\n");
         assert!(waiting.is_empty());
+    }
+
+    #[test]
+    fn a_long_wait_costs_the_oldest_lines_not_the_decision() {
+        let mut waiting = b"ok 1234567\n".repeat(MAX_WAITING / 11 + 5);
+        waiting.extend(b"KILLED leak\n");
+        drop_oldest(&mut waiting);
+        assert!(waiting.len() <= MAX_WAITING && waiting.len() > MAX_WAITING - 11, "{}", waiting.len());
+        assert!(waiting.starts_with(b"ok 1234567\n") && waiting.ends_with(b"\nKILLED leak\n"));
+        let before = waiting.clone();
+        drop_oldest(&mut waiting);
+        assert_eq!(waiting, before, "nothing to drop");
     }
 }
