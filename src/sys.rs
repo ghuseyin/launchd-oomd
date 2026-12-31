@@ -7,6 +7,8 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::Instant;
 
+/// The volume of the swap files.
+const SWAP_VOLUME: &CStr = c"/System/Volumes/VM";
 const PROC_PIDCOALITIONINFO: i32 = 20; // private flavor; without it only app grouping is lost
 
 extern "C" {
@@ -32,12 +34,23 @@ pub fn ram_bytes() -> Option<u64> {
     unsafe { sysctl(c"hw.memsize") }
 }
 
+/// Free space for everyone, without what macOS could free by itself.
+fn free_bytes(path: &CStr) -> Option<u64> {
+    // SAFETY: the path ends with a zero, and statfs fills exactly one struct.
+    unsafe {
+        let mut fs: libc::statfs = zeroed();
+        (libc::statfs(path.as_ptr(), &mut fs) == 0).then(|| fs.f_bavail * u64::from(fs.f_bsize))
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Counters {
     pub t: f64,
     pub in_bytes: f64,
     pub out_bytes: f64,
     pub swap_gb: f64,
+    /// What can still be written to swap: free space in the swap files and on their volume.
+    pub room_gb: Option<f64>,
     /// Percent of memory the kernel considers available.
     pub level: i32,
 }
@@ -53,7 +66,11 @@ impl Counters {
 
 impl std::fmt::Display for Counters {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "level={} swap={:.1}GB", self.level, self.swap_gb)
+        write!(f, "level={} swap={:.1}GB ", self.level, self.swap_gb)?;
+        match self.room_gb {
+            Some(room_gb) => write!(f, "room={room_gb:.1}GB"),
+            None => write!(f, "room=?"),
+        }
     }
 }
 
@@ -87,6 +104,7 @@ impl Kernel {
                 in_bytes: vm.swapins as f64 * self.page,
                 out_bytes: vm.swapouts as f64 * self.page,
                 swap_gb: swap.xsu_used as f64 / crate::GB,
+                room_gb: free_bytes(SWAP_VOLUME).map(|free| (swap.xsu_avail + free) as f64 / crate::GB),
                 level: sysctl(c"kern.memorystatus_level")?,
             })
         }
@@ -179,4 +197,24 @@ pub fn local_time() -> String {
         libc::strftime(buf.as_mut_ptr().cast(), buf.len(), c"%F %T".as_ptr(), &tm)
     };
     String::from_utf8_lossy(&buf[..n]).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_room_for_swap_is_read_and_shown() {
+        let mut c = Kernel::new().counters().unwrap();
+        assert!(c.room_gb.unwrap() > 0.0);
+        (c.level, c.swap_gb, c.room_gb) = (22, 4.06, Some(0.94));
+        assert_eq!(c.to_string(), "level=22 swap=4.1GB room=0.9GB");
+    }
+
+    #[test]
+    fn unknown_free_space_is_no_error() {
+        assert_eq!(free_bytes(c"/no/such/volume"), None);
+        let c = Counters { t: 0.0, in_bytes: 0.0, out_bytes: 0.0, swap_gb: 4.0, room_gb: None, level: 22 };
+        assert_eq!(c.to_string(), "level=22 swap=4.0GB room=?");
+    }
 }

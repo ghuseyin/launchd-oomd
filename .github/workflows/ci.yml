@@ -51,4 +51,21 @@ jobs:
       - uses: actions/checkout@v7
       - run: sysctl hw.memsize hw.ncpu vm.swapusage kern.memorystatus_level; df -h /
       - run: cargo build --release --locked --examples
-      - run: LIVE_ON_CI=1 cargo test --release --locked --test live -- --ignored --test-threads=1 --nocapture
+      - run: LIVE_ON_CI=1 cargo test --release --locked --test live -- --ignored --test-threads=1 --nocapture --skip full_disk
+
+  full-disk:
+    name: Live tests with a full disk
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: sysctl hw.memsize hw.ncpu vm.swapusage kern.memorystatus_level; df -h /
+      - run: cargo build --release --locked --examples
+      - name: Three times each
+        run: |
+          failed=0
+          for i in 1 2 3; do
+            LIVE_ON_CI=1 cargo test --release --locked --test live -- --ignored --test-threads=1 --nocapture full_disk || failed=1
+          done
+          exit $failed

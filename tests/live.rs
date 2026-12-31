@@ -5,6 +5,8 @@
 mod common;
 use common::Sandbox;
 use launchd_oomd::sys;
+use std::os::fd::AsRawFd;
+use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
@@ -29,8 +31,49 @@ fn loads_follow_the_memory_of_the_machine() {
     assert_eq!(scaled("12 4 0 hot END", 0.5), "6 2 0 hot END");
 }
 
-/// Runs the jobs for `sec` seconds next to a killing launchd-oomd and returns how many processes of each are left.
+/// A file that leaves only so much room for swap. Never on a Mac that is in use.
+struct FullDisk(PathBuf);
+
+impl FullDisk {
+    fn with_room(gb: f64) -> Option<FullDisk> {
+        if std::env::var_os("LIVE_ON_CI").is_none() {
+            println!("skipped: fills the disk, only for a throwaway Mac");
+            return None;
+        }
+        let room = || sys::Kernel::new().counters().unwrap().room_gb.unwrap();
+        let disk = FullDisk(std::env::temp_dir().join(format!("launchd-oomd-full-disk-{}", std::process::id())));
+        let file = std::fs::File::create(&disk.0).unwrap();
+        let size = ((room() - gb) * launchd_oomd::GB) as i64;
+        let mut space = libc::fstore_t {
+            fst_flags: libc::F_ALLOCATEALL,
+            fst_posmode: libc::F_PEOFPOSMODE,
+            fst_offset: 0,
+            fst_length: size,
+            fst_bytesalloc: 0,
+        };
+        // SAFETY: the file is open, and the kernel reads and writes exactly one fstore_t.
+        let r = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PREALLOCATE, &raw mut space) };
+        assert_eq!(r, 0, "{}", std::io::Error::last_os_error());
+        file.set_len(size as u64).unwrap();
+        println!("room for swap: {:.2} GB", room());
+        assert!((room() - gb).abs() < 0.3);
+        Some(disk)
+    }
+}
+
+impl Drop for FullDisk {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 fn run(name: &str, sec: u64, options: &[&str], jobs: &[(&str, &str)]) -> Vec<usize> {
+    run_logged(name, sec, options, jobs).0
+}
+
+/// Runs the jobs for `sec` seconds next to a killing launchd-oomd and returns how many processes of each are left,
+/// and the log.
+fn run_logged(name: &str, sec: u64, options: &[&str], jobs: &[(&str, &str)]) -> (Vec<usize>, String) {
     let ci = Command::new("ps").args(["-Ao", "comm="]).output().unwrap().stdout;
     assert!(
         std::env::var_os("LIVE_ON_CI").is_some() // a throwaway Mac that runs nothing else
@@ -61,12 +104,8 @@ fn run(name: &str, sec: u64, options: &[&str], jobs: &[(&str, &str)]) -> Vec<usi
     let _ = guard.kill();
     let _ = guard.wait();
     println!("== {name}");
-    for (i, l) in std::fs::read_to_string(&log)
-        .unwrap()
-        .lines()
-        .filter(|l| !l.contains(" trace ") || l.contains("held=1"))
-        .enumerate()
-    {
+    let log = std::fs::read_to_string(&log).unwrap();
+    for (i, l) in log.lines().filter(|l| !l.contains(" trace ") || l.contains("held=1")).enumerate() {
         if i < 20 {
             println!("   {}", &l[11..])
         }
@@ -88,7 +127,7 @@ fn run(name: &str, sec: u64, options: &[&str], jobs: &[(&str, &str)]) -> Vec<usi
     });
     assert!(alive, "the guard itself died");
     std::thread::sleep(Duration::from_secs(3)); // let the memory settle for the next test
-    left
+    (left, log)
 }
 
 #[test]
@@ -151,4 +190,26 @@ fn one_kill_is_enough_when_the_rest_fits() {
 #[ignore = "real memory pressure"]
 fn healthy_load_is_left_alone() {
     assert_eq!(run("healthy", 14, &[], &[("busy", "2.2 1.5 0 hot END 3"), ("cold", "5 2 0 idle END")]), [3, 1]);
+}
+
+/// Idle, so that nothing is read back and no stall is seen; no process alone is large enough for the kernel's own kill.
+#[test]
+#[ignore = "real memory pressure, fills the disk"]
+fn full_disk_scattered_leak_dies() {
+    let Some(_disk) = FullDisk::with_room(3.0) else { return };
+    let jobs = [("healthy", "2.3 1.5 0 hot END 2"), ("leak", "1.6 .12 3 idle END 10 scatter")];
+    let (left, log) = run_logged("full-disk-leak", 32, &[], &jobs);
+    assert_eq!(left, [2, 0]);
+    assert!(log.contains(", Room: "), "killed for another reason");
+}
+
+/// The room is below the limit from the start.
+#[test]
+#[ignore = "real memory pressure, fills the disk"]
+fn full_disk_healthy_load_is_left_alone() {
+    let Some(_disk) = FullDisk::with_room(0.7) else { return };
+    assert_eq!(
+        run("full-disk-healthy", 14, &[], &[("busy", "2.2 1.5 0 hot END 3"), ("cold", "5 2 0 idle END")]),
+        [3, 1]
+    );
 }
