@@ -1,10 +1,33 @@
-//! Real memory pressure: about 20 GB of load on a 16 GB Mac, bounded and self-ending. Slow, so only on request:
+//! Real memory pressure: about 20 GB of load on a 16 GB Mac, less or more on others, bounded and self-ending.
+//! Slow, so only on request:
 //!     cargo test --release --test live -- --ignored --test-threads=1 [NAME]
 //! launchd-oomd kills for real here, but can only see the load programs.
 mod common;
 use common::Sandbox;
+use launchd_oomd::sys;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
+
+/// The loads are written for this much memory.
+const WRITTEN_FOR: f64 = 16.0 * (1u64 << 30) as f64;
+
+fn ram_factor() -> f64 {
+    sys::ram_bytes().unwrap() as f64 / WRITTEN_FOR
+}
+
+/// Size and speed of a load follow the memory of the machine; the times stay.
+fn scaled(load: &str, factor: f64) -> String {
+    let (gb, rest) = load.split_once(' ').unwrap();
+    let (rate, rest) = rest.split_once(' ').unwrap();
+    let scale = |n: &str| n.parse::<f64>().unwrap() * factor;
+    format!("{} {} {rest}", scale(gb), scale(rate))
+}
+
+#[test]
+fn loads_follow_the_memory_of_the_machine() {
+    assert_eq!(scaled("2.2 .35 12 hot END 3 escape", 1.0), "2.2 0.35 12 hot END 3 escape");
+    assert_eq!(scaled("12 4 0 hot END", 0.5), "6 2 0 hot END");
+}
 
 /// Runs the jobs for `sec` seconds next to a killing launchd-oomd and returns how many processes of each are left.
 fn run(name: &str, sec: u64, options: &[&str], jobs: &[(&str, &str)]) -> Vec<usize> {
@@ -22,8 +45,10 @@ fn run(name: &str, sec: u64, options: &[&str], jobs: &[(&str, &str)]) -> Vec<usi
         .stdout(std::fs::File::create(&log).unwrap())
         .spawn()
         .unwrap();
-    let mut children: Vec<Child> =
-        jobs.iter().map(|(n, args)| s.spawn(n, &args.replace("END", &(sec + 5).to_string()))).collect();
+    let mut children: Vec<Child> = jobs
+        .iter()
+        .map(|(n, args)| s.spawn(n, &scaled(args, ram_factor()).replace("END", &(sec + 5).to_string())))
+        .collect();
     let t0 = Instant::now();
     while t0.elapsed() < Duration::from_secs(sec) {
         std::thread::sleep(Duration::from_millis(500));
@@ -99,7 +124,7 @@ fn ceiling_stops_a_leak_that_causes_no_stall() {
     let left = run(
         "ceiling",
         28,
-        &["--ceiling-gb", "6"],
+        &["--ceiling-gb", &(6.0 * ram_factor()).to_string()],
         &[("healthy", "2.3 1.5 0 hot END 3"), ("leak", "2.6 .13 1 idle END 5")],
     );
     assert_eq!(left, [3, 0]);

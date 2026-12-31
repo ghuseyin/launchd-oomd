@@ -16,3 +16,5 @@ compress-medium-data none
 compress-background none
 leak stall 22
 fast-leak stall 22
+slow-disk-scattered-missed none
+slow-disk-old-hog-missed none
