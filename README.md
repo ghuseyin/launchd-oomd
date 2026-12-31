@@ -41,6 +41,8 @@ An installed launchd-oomd with `--kill` sees the last line as a stall and can ki
 - Processes of root and of the system are never killed, so a `sudo` command or a virtual machine run by
   Apple's Virtualization framework can still exhaust memory.
 - A process that has left the group *and* lost its parent is a job of its own.
+- If a process lost its parent and its group has an omitted process, it is taken as started by that one. If that is wrong, it
+  can outlive the job it belongs to, count as newly grown, or in rare cases die with the wrong job.
 - Slowdown from compression alone is ignored on purpose.
 - **Stalls are missed on slow virtual Macs.** On GitHub's hosted Macs (7 GB) jobs nearly stood still while the system wrote to
   swap for 10 seconds and more and read back only a few MB/s. The live tests that expect a kill can fail there.
