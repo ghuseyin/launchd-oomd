@@ -39,7 +39,16 @@ jobs:
           done
           echo "pid $before -> $after after ${i}s"; sudo cat /var/log/launchd-oomd.log
           test -n "$after" && test "$before" != "$after"
-          sudo ./install.sh remove
+          if grep -v '^#' /etc/launchd-oomd.omit; then echo 'the new omit file is not empty'; exit 1; fi
+          printf '%s\n' '/x$' '(' | sudo tee -a /etc/launchd-oomd.omit
+          for again in 'restart' '--omit /y$'; do   # the second one installs again and must keep the file
+            out=$(sudo ./install.sh $again); echo "$out"
+            grep 'warning: /etc/launchd-oomd.omit line .* is ignored: (' <<<"$out"
+          done
+          grep 'omit=2 ' <<<"$out"                  # /x$ from the file, /y$ from the option
+          printf '#!/bin/sh\nexit 2\n' | sudo tee /usr/local/libexec/launchd-oomd >/dev/null
+          if sudo ./install.sh restart; then echo 'a failed start was not reported'; exit 1; fi
+          sudo ./install.sh remove; test -e /etc/launchd-oomd.omit
           if sudo launchctl print system/local.launchd-oomd >/dev/null 2>&1; then echo 'still loaded'; exit 1; fi
           test ! -e /usr/local/libexec/launchd-oomd
 

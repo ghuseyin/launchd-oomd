@@ -46,14 +46,16 @@ impl Guard {
     pub fn run(mut self) -> ! {
         let o = &self.options;
         say(format!(
-            "started pid={} mode={} ceiling={:.1}GB min={:.1}GB apps={} root={}",
+            "started pid={} mode={} ceiling={:.1}GB min={:.1}GB apps={} omit={} root={}",
             std::process::id(),
             if o.kill { "KILL" } else { "log-only" },
             o.limits.ceiling_gb,
             o.rules.min_gb,
             o.rules.apps,
+            o.rules.omit.len(),
             sys::is_root()
         ));
+        o.warnings.iter().for_each(|w| say(format!("warning: {w}")));
         loop {
             sleep(TICK);
             if let Some(counters) = self.kernel.counters() {

@@ -6,7 +6,7 @@ and not affiliated with Apple or systemd. MIT licensed, see [LICENSE](LICENSE).
 
 - **When:** for 10 of the last 15 seconds, at least 80 MB/s is read back from swap while at least 80 MB/s is still written to it (stall);
   or swap reaches 85 % of RAM while memory is low and swap is still being written (ceiling).
-- **Whom:** one whole job of a normal user, never system processes or `--omit REGEX`. The job with the highest
+- **Whom:** one whole job of a normal user, never system processes or those in the omit file. The job with the highest
   *size + growth since the trouble began* goes; jobs under 10 % of RAM are left alone.
 - **After:** one job per round; 15 s of waiting after a stall, after a ceiling only until the memory is back (10 s at most).
   The next ceiling kill needs a write rate measured after that wait.
@@ -15,8 +15,16 @@ Without `--kill` it only logs what it would do. A decision is logged with the mi
 it can be judged later; `--log FILE` keeps at most 10 MB. Nothing ever leaves the machine. `--status` shows the current jobs.
 
     cargo build --release
-    sudo ./install.sh --omit 'REGEX'     # start log-only; add --kill to act
-    sudo ./install.sh start|stop|remove  # never starts at boot, restarts after a crash
+    sudo ./install.sh                            # start log-only; add --kill to act
+    sudo ./install.sh start|stop|restart|remove  # never starts at boot, restarts after a crash
+
+## Programs to leave alone
+
+The installation creates `/etc/launchd-oomd.omit`, which lists nothing at first. Write one regular expression per line; it is
+searched in the full path of the program, for example `/Runner\.(Listener|Worker)$`. Then run `sudo ./install.sh restart`: the
+file is read only once, at start. The output shows how many patterns are in use (`omit=`). A line that is no regular
+expression, or a missing file, gives a warning, and the guard runs with the rest. `--omit REGEX` adds patterns on the
+command line, `--omit-file FILE` reads another file. `remove` keeps the file.
 
 ## What is a job?
 
