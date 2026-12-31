@@ -45,6 +45,8 @@ impl Guard {
 
     pub fn run(mut self) -> ! {
         let o = &self.options;
+        // Before the start line: whoever finds that one in the log also finds these.
+        o.warnings.iter().for_each(|w| say(format!("warning: {w}")));
         say(format!(
             "started pid={} mode={} ceiling={:.1}GB min={:.1}GB apps={} omit={} root={}",
             std::process::id(),
@@ -55,7 +57,6 @@ impl Guard {
             o.rules.omit.len(),
             sys::is_root()
         ));
-        o.warnings.iter().for_each(|w| say(format!("warning: {w}")));
         loop {
             sleep(TICK);
             if let Some(counters) = self.kernel.counters() {

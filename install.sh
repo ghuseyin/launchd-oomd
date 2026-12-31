@@ -15,14 +15,15 @@ plist() { # BINARY LOG [options]
 }
 if [[ ${1:-} == print-plist ]]; then shift; plist "$@"; exit; fi
 [[ $EUID == 0 ]] || { echo "run with sudo"; exit 1; }
-stop() { launchctl bootout system/$L 2>/dev/null || true; for _ in {1..20}; do launchctl print system/$L >/dev/null 2>&1 || return 0; sleep .2; done; }
+stop() { launchctl bootout system/$L 2>/dev/null || true; for _ in {1..50}; do launchctl print system/$L >/dev/null 2>&1 || return 0; sleep .2; done
+  echo "launchd-oomd is still loaded, try again"; return 1; }
 start() { launchctl print system/$L >/dev/null 2>&1 || launchctl bootstrap system $PL; launchctl kickstart system/$L; report; }
 report() { # how the running process started and what was wrong with the omit file; fails if nothing runs
   local pid
   for _ in {1..60}; do # launchd may wait 10 s before it starts a crashed service again
     sleep .2; pid=$(launchctl print system/$L 2>/dev/null | awk '/^\tpid =/ {print $3}') || true
-    [[ -n $pid ]] && awk -v start=" started pid=$pid " 'index($0, start) {s = $0; w = 1; next}
-      w && / warning: / {s = s "\n" $0; next} {w = 0} END {if (s == "") exit 1; print s}' $LOG 2>/dev/null && return
+    [[ -n $pid ]] && awk -v start=" started pid=$pid " '/ warning: / {w = w $0 "\n"; next}
+      index($0, start) {s = w $0} {w = ""} END {if (s == "") exit 1; print s}' $LOG 2>/dev/null && return
   done
   [[ -z $pid ]] || { echo "running as pid $pid, its start is no longer in $LOG"; return; }
   echo "launchd-oomd does not run. The end of $LOG:"; tail -n 5 $LOG; return 1
