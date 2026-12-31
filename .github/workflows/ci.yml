@@ -53,19 +53,20 @@ jobs:
       - run: cargo build --release --locked --examples
       - run: LIVE_ON_CI=1 cargo test --release --locked --test live -- --ignored --test-threads=1 --nocapture --skip full_disk
 
+  # Every run on a Mac of its own: a leak that is not stopped can hang the machine, and then even its log is lost.
   full-disk:
-    name: Live tests with a full disk
+    name: Full disk, ${{ matrix.test }} ${{ matrix.run }}
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [healthy_load, scattered_leak]
+        run: [1]
     steps:
       - uses: actions/checkout@v7
       - run: sysctl hw.memsize hw.ncpu vm.swapusage kern.memorystatus_level; df -h /
-      - run: cargo build --release --locked --examples
-      - name: Three times each
-        run: |
-          failed=0
-          for i in 1 2 3; do
-            LIVE_ON_CI=1 cargo test --release --locked --test live -- --ignored --test-threads=1 --nocapture full_disk || failed=1
-          done
-          exit $failed
+      - run: cargo test --release --locked --no-run && cargo build --release --locked --examples
+      - run: LIVE_ON_CI=1 cargo test --release --locked --test live -- --ignored --test-threads=1 --nocapture full_disk_${{ matrix.test }}
+        timeout-minutes: 4

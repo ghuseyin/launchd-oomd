@@ -46,6 +46,7 @@ impl FullDisk {
         let (mut size, mut step) = (0, 16_000_000_000);
         // In steps: APFS refuses a large file although the disk has more free space than that.
         while step >= 16_000_000 {
+            let before = room();
             let mut space = libc::fstore_t {
                 fst_flags: libc::F_ALLOCATEALL,
                 fst_posmode: libc::F_PEOFPOSMODE,
@@ -54,11 +55,13 @@ impl FullDisk {
                 fst_bytesalloc: 0,
             };
             // SAFETY: the file is open, and the kernel reads and writes exactly one fstore_t.
-            let fits = room() - step as f64 / launchd_oomd::GB >= gb
+            let fits = before - step as f64 / launchd_oomd::GB >= gb
                 && unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PREALLOCATE, &raw mut space) } == 0;
             if fits {
                 size += step;
                 file.set_len(size as u64).unwrap();
+                println!("size {size}, room {before:.2} -> {:.2}", room());
+                assert!(room() < before, "the file takes no space");
             } else {
                 println!("step {step} refused, size {size}, room {:.2}", room());
                 step /= 2;
