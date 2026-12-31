@@ -8,7 +8,8 @@ and not affiliated with Apple or systemd. MIT licensed, see [LICENSE](LICENSE).
   or swap reaches 85 % of RAM while memory is low and swap is still being written (ceiling).
 - **Whom:** one whole job of a normal user, never system processes or `--omit REGEX`. The job with the highest
   *size + growth since the trouble began* goes; jobs under 10 % of RAM are left alone.
-- **After:** one job per round; 15 s of waiting after a stall, after a ceiling only until the memory is back.
+- **After:** one job per round; 15 s of waiting after a stall, after a ceiling only until the memory is back (10 s at most).
+  The next ceiling kill needs a write rate measured after that wait.
 
 Without `--kill` it only logs what it would do. A decision is logged with the minute before it and the largest jobs, so that
 it can be judged later; `--log FILE` keeps at most 10 MB. Nothing ever leaves the machine. `--status` shows the current jobs.

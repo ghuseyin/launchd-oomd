@@ -71,9 +71,10 @@ impl Trigger {
         }
     }
 
-    /// After a decision the clock restarts, but the episode goes on.
+    /// After a decision the clock restarts and the write rate must be measured again, but the episode goes on.
     pub fn restart(&mut self) {
         self.stalled.clear();
+        self.out_mb = 0.0;
     }
 }
 
@@ -138,5 +139,19 @@ mod tests {
         assert_eq!(after(1, 0.0, 300.0, 15.0, 80), None, "memory is available");
         assert_eq!(after(1, 0.0, 0.0, 15.0, 30), None, "nothing is being written");
         assert_eq!(after(1, 0.0, 300.0, 15.0, 30), Some(Reason::Ceiling));
+    }
+
+    /// The kill may have stopped the writing: what was measured before it says nothing about the jobs that are left.
+    #[test]
+    fn ceiling_after_restart_needs_a_fresh_write_rate() {
+        let mut t = Trigger::default();
+        t.rates(&L, 1.0, 1.0, 0.0, 300.0);
+        assert_eq!(t.check(&L, 15.0, 30), Some(Reason::Ceiling));
+        t.restart();
+        assert_eq!(t.check(&L, 15.0, 30), None, "nothing was measured since the kill");
+        t.rates(&L, 3.0, 1.0, 0.0, 10.0);
+        assert_eq!(t.check(&L, 15.0, 30), None, "the writing has stopped");
+        t.rates(&L, 4.0, 1.0, 0.0, 300.0);
+        assert_eq!(t.check(&L, 15.0, 30), Some(Reason::Ceiling), "a second leak is still stopped");
     }
 }
