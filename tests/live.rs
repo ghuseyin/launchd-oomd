@@ -5,8 +5,8 @@
 mod common;
 use common::Sandbox;
 use launchd_oomd::sys;
+use std::fs::File;
 use std::os::fd::AsRawFd;
-use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
@@ -31,8 +31,8 @@ fn loads_follow_the_memory_of_the_machine() {
     assert_eq!(scaled("12 4 0 hot END", 0.5), "6 2 0 hot END");
 }
 
-/// A file that leaves only so much room for swap. Never on a Mac that is in use.
-struct FullDisk(PathBuf);
+/// Holds space on the disk so that only so much room is left for swap. Never on a Mac that is in use.
+struct FullDisk(#[allow(dead_code)] File);
 
 impl FullDisk {
     fn with_room(gb: f64) -> Option<FullDisk> {
@@ -41,12 +41,12 @@ impl FullDisk {
             return None;
         }
         let room = || sys::Kernel::new().counters().unwrap().room_gb.unwrap();
-        let disk = FullDisk(std::env::temp_dir().join(format!("launchd-oomd-full-disk-{}", std::process::id())));
-        let file = std::fs::File::create(&disk.0).unwrap();
-        let (mut size, mut step) = (0, 16_000_000_000);
+        let path = std::env::temp_dir().join(format!("launchd-oomd-full-disk-{}", std::process::id()));
+        let file = File::create(&path).unwrap();
+        std::fs::remove_file(&path).unwrap(); // the space is free again as soon as the file is closed, also after a crash
+        let (at_first, mut size, mut step) = (room(), 0, 16_000_000_000);
         // In steps: APFS refuses a large file although the disk has more free space than that.
         while step >= 16_000_000 {
-            let before = room();
             let mut space = libc::fstore_t {
                 fst_flags: libc::F_ALLOCATEALL,
                 fst_posmode: libc::F_PEOFPOSMODE,
@@ -54,28 +54,20 @@ impl FullDisk {
                 fst_length: step,
                 fst_bytesalloc: 0,
             };
+            // The file stays empty: a larger size would make macOS write zeros for minutes.
             // SAFETY: the file is open, and the kernel reads and writes exactly one fstore_t.
-            let fits = before - step as f64 / launchd_oomd::GB >= gb
+            let fits = room() - step as f64 / launchd_oomd::GB >= gb
                 && unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PREALLOCATE, &raw mut space) } == 0;
             if fits {
                 size += step;
-                file.set_len(size as u64).unwrap();
-                println!("size {size}, room {before:.2} -> {:.2}", room());
-                assert!(room() < before, "the file takes no space");
+                assert!((size as f64) < (at_first + 10.0) * launchd_oomd::GB, "the file takes no space");
             } else {
-                println!("step {step} refused, size {size}, room {:.2}", room());
                 step /= 2;
             }
         }
-        println!("room for swap: {:.2} GB", room());
+        println!("room for swap: {at_first:.1} GB, now {:.2} GB", room());
         assert!((room() - gb).abs() < 0.3);
-        Some(disk)
-    }
-}
-
-impl Drop for FullDisk {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        Some(FullDisk(file))
     }
 }
 
@@ -97,7 +89,7 @@ fn run_logged(name: &str, sec: u64, options: &[&str], jobs: &[(&str, &str)]) -> 
     let mut guard = Command::new(env!("CARGO_BIN_EXE_launchd-oomd"))
         .args(["--kill", "--trace", "--only", &s.only()])
         .args(options)
-        .stdout(std::fs::File::create(&log).unwrap())
+        .stdout(File::create(&log).unwrap())
         .spawn()
         .unwrap();
     let mut children: Vec<Child> = jobs
@@ -211,6 +203,7 @@ fn full_disk_scattered_leak_dies() {
     let Some(_disk) = FullDisk::with_room(3.0) else { return };
     let jobs = [("healthy", "2.3 1.5 0 hot END 2"), ("leak", "1.6 .12 3 idle END 10 scatter")];
     let (left, log) = run_logged("full-disk-leak", 32, &[], &jobs);
+    println!("{log}");
     assert_eq!(left, [2, 0]);
     assert!(log.contains(", Room: "), "killed for another reason");
 }
@@ -220,8 +213,8 @@ fn full_disk_scattered_leak_dies() {
 #[ignore = "real memory pressure, fills the disk"]
 fn full_disk_healthy_load_is_left_alone() {
     let Some(_disk) = FullDisk::with_room(0.7) else { return };
-    assert_eq!(
-        run("full-disk-healthy", 14, &[], &[("busy", "2.2 1.5 0 hot END 3"), ("cold", "5 2 0 idle END")]),
-        [3, 1]
-    );
+    let jobs = [("busy", "2.2 1.5 0 hot END 3"), ("cold", "5 2 0 idle END")];
+    let (left, log) = run_logged("full-disk-healthy", 14, &[], &jobs);
+    println!("{log}");
+    assert_eq!(left, [3, 1]);
 }
