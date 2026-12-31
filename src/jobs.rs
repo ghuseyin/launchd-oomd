@@ -77,7 +77,8 @@ impl Table {
     pub fn new(mut procs: Vec<Proc>, rules: &Rules) -> Table {
         procs.sort_by_key(|p| (p.start, p.pid));
         let by_pid = procs.iter().enumerate().map(|(i, p)| (p.pid, i)).collect();
-        let (kept, omitted) = kept(&procs, &by_pid, rules);
+        let omitted: Vec<bool> = procs.iter().map(|p| rules.omit.iter().any(|omit| omit.is_match(&p.path))).collect();
+        let kept = kept(&procs, &by_pid, rules, &omitted);
         let apart = apart(&procs, &by_pid, &omitted);
         let jobs = group(&procs, &by_pid, &kept, &apart);
         Table { procs, kept, apart, jobs }
@@ -144,29 +145,30 @@ impl Table {
 
 type Index = HashMap<i32, usize>;
 
-/// Everything that is never touched, and the part of it that `--omit` is the reason for.
-fn kept(procs: &[Proc], by_pid: &Index, rules: &Rules) -> (Vec<bool>, Vec<bool>) {
+fn kept(procs: &[Proc], by_pid: &Index, rules: &Rules, omitted: &[bool]) -> Vec<bool> {
     let me = std::process::id() as i32;
     let foreign = |p: &Proc| rules.only.as_ref().is_some_and(|only| !only.is_match(&p.path));
-    let mut omitted = vec![false; procs.len()];
-    for (i, p) in procs.iter().enumerate().filter(|(_, p)| rules.omit.iter().any(|omit| omit.is_match(&p.path))) {
+    let mut kept: Vec<bool> = procs.iter().map(|p| p.pid == me || is_system(p) || foreign(p)).collect();
+    for i in (0..procs.len()).filter(|&i| omitted[i]) {
         // Keep its ancestors in the group too: a CI runner must survive together with what restarts it.
-        let parent = |i: &usize| by_pid.get(&procs[*i].ppid).copied().filter(|&up| procs[up].pgid == p.pgid);
-        std::iter::successors(Some(i), parent).take(procs.len()).for_each(|i| omitted[i] = true);
+        ancestors_in_group(procs, by_pid, i).for_each(|i| kept[i] = true);
     }
-    let kept = procs.iter().zip(&omitted).map(|(p, &o)| o || p.pid == me || is_system(p) || foreign(p)).collect();
-    (kept, omitted)
+    kept
 }
 
-/// What an omitted process started in its own group. The ancestors of an omitted process in the group are omitted too,
-/// so the outermost ancestor tells. If the parent is gone, the leader of the group is the best guess.
+/// The process itself, its parent and so on, as long as they are in the same group.
+fn ancestors_in_group<'a>(procs: &'a [Proc], by_pid: &'a Index, i: usize) -> impl Iterator<Item = usize> + 'a {
+    let parent = move |i: &usize| by_pid.get(&procs[*i].ppid).copied().filter(|&up| procs[up].pgid == procs[*i].pgid);
+    std::iter::successors(Some(i), parent).take(procs.len())
+}
+
+/// What an omitted process started in its own group. If a parent is gone, nobody knows who started it; then we take
+/// it for started by the omitted process, if the group has one.
 fn apart(procs: &[Proc], by_pid: &Index, omitted: &[bool]) -> Vec<bool> {
-    let parent = |i: &usize| by_pid.get(&procs[*i].ppid).copied();
-    let in_group = |i: &usize| parent(i).filter(|&up| procs[up].pgid == procs[*i].pgid);
+    let with_omitted: HashSet<i32> = (0..procs.len()).filter(|&i| omitted[i]).map(|i| procs[i].pgid).collect();
     let is_apart = |i: usize| {
-        let outermost = std::iter::successors(Some(i), in_group).take(procs.len()).last().unwrap_or(i);
-        let leader_is_omitted = || by_pid.get(&procs[i].pgid).is_some_and(|&leader| omitted[leader]);
-        omitted[outermost] || (parent(&outermost).is_none() && leader_is_omitted())
+        with_omitted.contains(&procs[i].pgid)
+            && ancestors_in_group(procs, by_pid, i).any(|up| omitted[up] || !by_pid.contains_key(&procs[up].ppid))
     };
     (0..procs.len()).map(is_apart).collect()
 }
@@ -356,7 +358,7 @@ mod tests {
     #[test]
     fn what_an_omitted_process_started_is_apart_from_the_job_above_it() {
         type Case = (&'static str, Vec<Proc>, Vec<(i32, Vec<i32>)>);
-        let cases: [Case; 5] = [
+        let cases: [Case; 7] = [
             (
                 "a child of the omitted leader",
                 vec![p(21, 20, 21, "/x/omitted"), p(22, 21, 21, "/x/build")],
@@ -376,6 +378,16 @@ mod tests {
                 "the omitted process does not lead the group",
                 vec![p(21, 20, 21, "/x/hog"), p(22, 20, 21, "/x/omitted"), p(23, 22, 21, "/x/build")],
                 vec![(20, vec![20, 21]), (21, vec![23])],
+            ),
+            (
+                "the same, and the parent of the build is gone",
+                vec![p(21, 20, 21, "/x/hog"), p(22, 20, 21, "/x/omitted"), p(24, 23, 21, "/x/build")],
+                vec![(20, vec![20, 21]), (21, vec![24])],
+            ),
+            (
+                "started by the wrapper of the omitted process, not by that one",
+                vec![p(21, 20, 21, "/x/wrapper"), p(22, 21, 21, "/x/worker"), p(23, 21, 21, "/x/omitted")],
+                vec![(20, vec![20, 22])],
             ),
             (
                 "a leader of the system is not an omitted one",
