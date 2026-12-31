@@ -19,7 +19,7 @@ stop() { launchctl bootout system/$L 2>/dev/null || true; for _ in {1..20}; do l
 start() { launchctl print system/$L >/dev/null 2>&1 || launchctl bootstrap system $PL; launchctl kickstart system/$L; report; }
 report() { # how the running process started and what was wrong with the omit file; fails if nothing runs
   local pid
-  for _ in {1..25}; do
+  for _ in {1..60}; do # launchd may wait 10 s before it starts a crashed service again
     sleep .2; pid=$(launchctl print system/$L 2>/dev/null | awk '/^\tpid =/ {print $3}') || true
     [[ -n $pid ]] && awk -v start=" started pid=$pid " 'index($0, start) {s = $0; w = 1; next}
       w && / warning: / {s = s "\n" $0; next} {w = 0} END {if (s == "") exit 1; print s}' $LOG 2>/dev/null && return

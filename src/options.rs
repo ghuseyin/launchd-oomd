@@ -64,7 +64,7 @@ impl Options {
         }
         match std::fs::read(file) {
             Ok(text) => {
-                let (omit, bad) = omit_lines(&String::from_utf8_lossy(&text));
+                let (omit, bad) = omit_lines(&text);
                 self.rules.omit.extend(omit);
                 self.warnings.extend(bad.into_iter().map(|bad| format!("{file} {bad}")));
             }
@@ -76,12 +76,17 @@ impl Options {
 
 /// One regex per line; blank lines and comments do not count (an empty regex would match everything).
 /// Also returns what is wrong with the lines that cannot be used.
-fn omit_lines(text: &str) -> (Vec<Regex>, Vec<String>) {
+fn omit_lines(text: &[u8]) -> (Vec<Regex>, Vec<String>) {
+    let text = text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(text); // some editors mark UTF-8 like this
     let (mut omit, mut bad) = (vec![], vec![]);
-    for (i, line) in text.lines().map(str::trim).enumerate().filter(|(_, l)| !l.is_empty() && !l.starts_with('#')) {
-        match Regex::new(line) {
+    for (i, line) in text.split(|&b| b == b'\n').map(<[u8]>::trim_ascii).enumerate() {
+        if line.is_empty() || line.starts_with(b"#") {
+            continue;
+        }
+        let regex = std::str::from_utf8(line).map_err(|e| e.to_string());
+        match regex.and_then(|line| Regex::new(line).map_err(|e| e.to_string())) {
             Ok(regex) => omit.push(regex),
-            Err(e) => bad.push(format!("line {} is ignored: {line}: {e}", i + 1)),
+            Err(e) => bad.push(format!("line {} is ignored: {}: {e}", i + 1, String::from_utf8_lossy(line))),
         }
     }
     (omit, bad)
@@ -100,10 +105,19 @@ mod tests {
 
     #[test]
     fn a_bad_line_in_the_omit_file_is_reported_and_the_others_count() {
-        let (omit, bad) = omit_lines("# comment (\n\n  /a b$ \r\n\t\n(\n  # indented\n/c$");
+        let (omit, bad) = omit_lines(b"# comment (\n\n  /a b$ \r\n\t\n(\n  # indented\n/c$");
         assert_eq!(patterns(&omit), ["/a b$", "/c$"]);
         assert_eq!(bad.len(), 1);
         assert!(bad[0].starts_with("line 5 is ignored: (: "), "{}", bad[0]);
+    }
+
+    /// Such a pattern would count as loaded and never match.
+    #[test]
+    fn a_pattern_in_another_encoding_is_reported() {
+        let (omit, bad) = omit_lines(b"\xef\xbb\xbf/a$\n/caf\xe9$\n# caf\xe9\n/caf\xc3\xa9$");
+        assert_eq!(patterns(&omit), ["/a$", "/caf\u{e9}$"]);
+        assert_eq!(bad.len(), 1);
+        assert!(bad[0].starts_with("line 2 is ignored: "), "{}", bad[0]);
     }
 
     #[test]
