@@ -32,7 +32,9 @@ fn status(options: &Options) {
     let table = Table::new(kernel.processes(), &options.rules);
     let ms = (sys::now() - began) * 1e3;
     let (ceiling, min, count) = (options.limits.ceiling_gb, options.rules.min_gb, table.procs.len());
-    say(format!("level={} swap={:.1}GB ceiling={ceiling:.1}GB min={min:.1}GB", c.level, c.swap_gb));
+    let omit = options.rules.omit.len();
+    say(format!("level={} swap={:.1}GB ceiling={ceiling:.1}GB min={min:.1}GB omit={omit}", c.level, c.swap_gb));
+    options.warnings.iter().for_each(|w| say(format!("warning: {w}")));
     say(format!("{count} processes in {ms:.1}ms, biggest jobs:"));
     table.largest(12).into_iter().for_each(|job| say(format!("  {}", table.describe(Some(job)))));
 }
