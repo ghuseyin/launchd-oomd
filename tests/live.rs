@@ -43,18 +43,27 @@ impl FullDisk {
         let room = || sys::Kernel::new().counters().unwrap().room_gb.unwrap();
         let disk = FullDisk(std::env::temp_dir().join(format!("launchd-oomd-full-disk-{}", std::process::id())));
         let file = std::fs::File::create(&disk.0).unwrap();
-        let size = ((room() - gb) * launchd_oomd::GB) as i64;
-        let mut space = libc::fstore_t {
-            fst_flags: libc::F_ALLOCATEALL,
-            fst_posmode: libc::F_PEOFPOSMODE,
-            fst_offset: 0,
-            fst_length: size,
-            fst_bytesalloc: 0,
-        };
-        // SAFETY: the file is open, and the kernel reads and writes exactly one fstore_t.
-        let r = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PREALLOCATE, &raw mut space) };
-        assert_eq!(r, 0, "{}", std::io::Error::last_os_error());
-        file.set_len(size as u64).unwrap();
+        let (mut size, mut step) = (0, 16_000_000_000);
+        // In steps: APFS refuses a large file although the disk has more free space than that.
+        while step >= 16_000_000 {
+            let mut space = libc::fstore_t {
+                fst_flags: libc::F_ALLOCATEALL,
+                fst_posmode: libc::F_PEOFPOSMODE,
+                fst_offset: 0,
+                fst_length: step,
+                fst_bytesalloc: 0,
+            };
+            // SAFETY: the file is open, and the kernel reads and writes exactly one fstore_t.
+            let fits = room() - step as f64 / launchd_oomd::GB >= gb
+                && unsafe { libc::fcntl(file.as_raw_fd(), libc::F_PREALLOCATE, &raw mut space) } == 0;
+            if fits {
+                size += step;
+                file.set_len(size as u64).unwrap();
+            } else {
+                println!("step {step} refused, size {size}, room {:.2}", room());
+                step /= 2;
+            }
+        }
         println!("room for swap: {:.2} GB", room());
         assert!((room() - gb).abs() < 0.3);
         Some(disk)
