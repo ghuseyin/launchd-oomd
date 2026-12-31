@@ -20,7 +20,7 @@ case ${1:-} in
   start) start;; stop) stop; echo stopped;; remove) stop; rm -f $PL $BIN; echo "removed (log kept: $LOG)";;
   *) cd "$(dirname "$0")"; NEW=target/release/launchd-oomd
      [[ -x $NEW ]] || { echo "build it first, without sudo: cargo build --release"; exit 1; }
-     $NEW "$@" --status; stop
+     $NEW --status "$@"; stop
      install -d -o root -g wheel -m 755 /usr/local/libexec; install -o root -g wheel -m 755 $NEW $BIN
      plist $BIN $LOG "$@" > $PL; chown root:wheel $PL; chmod 644 $PL; plutil -lint -s $PL; start;;
 esac

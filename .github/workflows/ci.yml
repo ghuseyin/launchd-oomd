@@ -30,6 +30,7 @@ jobs:
       - name: Install as root, restart after a crash, remove
         run: |
           pid() { sudo launchctl print system/local.launchd-oomd | awk '/^\tpid =/ {print $3}'; }
+          if sudo ./install.sh --omit; then echo 'an option without its value was accepted'; exit 1; fi
           sudo ./install.sh --omit '/Runner\.(Listener|Worker)$'
           grep 'mode=log-only .*root=true' /var/log/launchd-oomd.log
           before=$(pid); after=$before; sudo kill -ABRT "$before"   # Rust ignores a first SEGV sent from outside
