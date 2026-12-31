@@ -201,7 +201,6 @@ fn group(procs: &[Proc], by_pid: &Index, kept: &[bool], apart: &[bool]) -> Vec<J
 }
 
 /// Kill a whole job. macOS has no atomic group kill, so rescan until nothing of it is left.
-/// What the first scan saw and did not doom is spared for good: later its parents may be gone, and with them the reason.
 /// `scan` returns the current processes, `kill` reports whether the signal was delivered.
 pub fn kill_job(
     key: Key,
@@ -209,20 +208,16 @@ pub fn kill_job(
     mut scan: impl FnMut() -> Table,
     mut kill: impl FnMut(&Proc) -> bool,
 ) -> usize {
-    let id = |p: &Proc| (p.pid, p.start);
-    let at_first: HashSet<_> = first.doomed(key, &mut HashSet::new()).into_iter().map(id).collect();
-    let spared: HashSet<_> = first.procs.iter().map(id).filter(|p| !at_first.contains(p)).collect();
     let (mut escaped, mut dead) = (HashSet::new(), HashSet::new());
     let mut next: Option<Table> = None;
     for _ in 0..5 {
-        let mut doomed = next.as_ref().unwrap_or(first).doomed(key, &mut escaped);
-        doomed.retain(|p| !spared.contains(&id(p)));
+        let doomed = next.as_ref().unwrap_or(first).doomed(key, &mut escaped);
         if doomed.is_empty() {
             break;
         }
         for p in doomed {
             if kill(p) {
-                dead.insert(id(p));
+                dead.insert((p.pid, p.start));
             }
         }
         next = Some(scan());
@@ -491,21 +486,5 @@ mod tests {
         );
         killed.sort();
         assert_eq!((n, killed), (4, vec![20, 25, 30, 35]));
-    }
-
-    /// While 20 is killed, the omitted process ends too, and nothing tells any more who started the build.
-    #[test]
-    fn a_rescan_only_adds_what_was_born_meanwhile() {
-        let first = [
-            p(20, 1, 20, "/x/daemon"),
-            p(21, 20, 21, "/x/hog"),
-            p(22, 20, 21, "/x/omitted"),
-            p(23, 22, 21, "/x/build"),
-        ];
-        let later = [p(23, 1, 21, "/x/build"), p(24, 1, 21, "/x/born-meanwhile")];
-        let table = |procs: &[Proc]| Table::new(procs.to_vec(), &omit("/omitted$"));
-        let mut killed = HashSet::new();
-        kill_job(Key::Group(20), &table(&first), || table(&later), |p| killed.insert(p.pid));
-        assert_eq!(killed, HashSet::from([20, 21, 24]));
     }
 }
